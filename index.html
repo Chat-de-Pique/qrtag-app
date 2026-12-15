@@ -104,7 +104,13 @@
     .lib-btn.icon{padding:7px 10px;}
     .adm-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;}
     .fab-hidden{display:none !important;}
-    .fab-spacer{height:84px;}
+    .add-band{margin:6px 0 16px;}
+    .fab-add-block.fab-merged{opacity:0;visibility:hidden;pointer-events:none;}
+    /* Fin de page élastique : le contenu s'étire un peu puis revient avec un léger rebond */
+    html.dash-active,html.dash-active body{overscroll-behavior-y:none;}
+    #s-dashboard{--elastic:0px;}
+    #s-dashboard.elastic-on .tab-pane.on,#s-dashboard.elastic-on .app-footer{translate:0 var(--elastic);}
+    #s-dashboard.elastic-anim .tab-pane.on,#s-dashboard.elastic-anim .app-footer{transition:translate .55s cubic-bezier(.2,1.45,.35,1);}
     .upg-box{margin-top:18px;padding-top:16px;border-top:1px solid var(--border);}
     .upg-lbl{font-size:12px;font-weight:800;color:var(--text2);margin-bottom:8px;text-align:center;}
     .code-item{flex-wrap:wrap;}
@@ -683,7 +689,7 @@
         </div>
         <button class="btn btn-g" id="cancel-btn" onclick="setAddPanel(false)" style="margin-top:10px">Annuler</button>
       </div>
-      <div class="fab-spacer" id="fab-spacer"></div>
+      <button class="btn btn-y add-band" id="add-band" onclick="setAddPanel(true)">+ Ajouter un bloc</button>
     </div>
 
     <div id="tab-style" class="tab-pane">
@@ -1176,6 +1182,7 @@ function applyLang(){
   if($('qr-card-title')) $('qr-card-title').textContent=t('qrTitle');
   if($('qr-dl-btn')) $('qr-dl-btn').textContent=t('qrDownload');
   if($('fab-add-block')) $('fab-add-block').textContent=t('addBlock');
+  if($('add-band')) $('add-band').textContent=t('addBlock');
   if($('lib-title')) $('lib-title').textContent=t('libTitle');
   if($('lib-hint')) $('lib-hint').textContent=t('libHint');
   if(S.data&&$('lib-slots')) renderLibrary();
@@ -1216,6 +1223,7 @@ function applyLang(){
 
 window.showScreen=id=>{
   document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
+  document.documentElement.classList.toggle('dash-active',id==='dashboard'); // le rebond maison remplace l'effet natif du navigateur
   $('s-'+id).classList.add('active');
   const fab=document.querySelector('.fab-preview');
   if(fab) fab.style.display=id==='dashboard'?'flex':'none';
@@ -1628,7 +1636,8 @@ window.updateBlock=(id,f,v)=>{const b=S.profile.blocks.find(b=>b.id===id);if(b){
 window.setAutoplay=(id,checked)=>{const b=S.profile.blocks.find(b=>b.id===id);if(b){b.autoplay=checked;saveProfile();}};
 window.setAddPanel=s=>{
   $('add-panel').style.display=s?'block':'none';
-  $('fab-add-block')?.classList.toggle('fab-hidden',!!s); // le bouton flottant s'efface pendant que la liste des types est ouverte
+  const band=$('add-band');if(band)band.style.display=s?'none':''; // la bande s'efface pendant que la liste des types est ouverte
+  $('fab-add-block')?.classList.toggle('fab-hidden',!!s);
   positionFab();
 };
 
@@ -3466,12 +3475,65 @@ window.openAddBlockPanel=()=>{
 function positionFab(){
   const fab=$('fab-add-block');
   if(!fab||fab.style.display==='none')return;
-  const base=24; // distance normale au bas de l'écran
-  const ft=document.querySelector('#s-dashboard .app-footer');
-  let bottom=base;
-  if(ft){const visible=window.innerHeight-ft.getBoundingClientRect().top;if(visible>0)bottom=Math.max(base,visible+12);}
-  fab.style.bottom=bottom+'px';
+  // Bouton flottant : toujours au bas de l'écran, SAUF quand la bande jaune arrive à sa hauteur : il se fond alors dans la bande,
+  // dont le libellé prend le relais exactement au même endroit (même couleur, même texte, aucune saccade).
+  const band=$('add-band');
+  let merged=false;
+  if(band&&band.style.display!=='none'){
+    const r=band.getBoundingClientRect();
+    const fabCenter=window.innerHeight-24-(fab.offsetHeight||44)/2;  // 24 px = distance du bouton au bas de l'écran
+    merged=(r.top+r.height/2)<=fabCenter;
+  }
+  fab.classList.toggle('fab-merged',merged);
 }
+/* ── Fin de page « élastique » ──────────────────────────────────────────────────────────────────
+   Quand on est tout en bas et qu'on essaie d'aller plus loin (molette, pavé tactile ou doigt), le contenu s'étire un peu
+   avec une résistance croissante, puis revient avec un léger rebond : on SENT qu'il n'y a plus rien en dessous.
+   Réservé au tableau de bord ; ignoré sur iPhone/iPad (qui ont déjà ce rebond) et quand le doigt part d'une poignée
+   de glisser-déposer, d'un champ ou d'un texte en cours d'édition. */
+(function(){
+  const MAX=60; // étirement maximal en px
+  let stretch=0,timer=null,animTimer=null,startY=null,armed=false;
+  const dash=()=>$('s-dashboard');
+  const live=()=>{const d=dash();return !!d&&d.classList.contains('active');};
+  const atBottom=()=>window.innerHeight+window.scrollY>=document.documentElement.scrollHeight-1;
+  const IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  function pull(px){
+    const d=dash();if(!d)return;
+    clearTimeout(animTimer);
+    stretch=Math.max(0,Math.min(MAX,px));
+    d.style.setProperty('--elastic',(-stretch)+'px');
+    d.classList.remove('elastic-anim');d.classList.add('elastic-on');
+  }
+  function release(){
+    const d=dash();if(!d||!stretch)return;
+    stretch=0;
+    d.classList.add('elastic-anim');
+    d.style.setProperty('--elastic','0px');
+    clearTimeout(animTimer);
+    animTimer=setTimeout(()=>{d.classList.remove('elastic-on','elastic-anim');},620);
+  }
+  window.addEventListener('wheel',e=>{
+    if(IOS||!live())return;
+    if(e.deltaY>0&&atBottom()){
+      pull(stretch+e.deltaY*0.28*(1-stretch/MAX)); // de plus en plus de résistance
+      clearTimeout(timer);timer=setTimeout(release,150);
+    }else if(stretch){release();}
+  },{passive:true});
+  window.addEventListener('touchstart',e=>{
+    startY=e.touches&&e.touches[0]?e.touches[0].clientY:null;
+    const tg=e.target&&e.target.closest?e.target.closest('.block-drag-handle,input,textarea,select,[contenteditable]'):null;
+    armed=!IOS&&live()&&!tg&&atBottom();
+  },{passive:true});
+  window.addEventListener('touchmove',e=>{
+    if(!armed||startY===null||!e.touches||!e.touches[0])return;
+    const dy=startY-e.touches[0].clientY; // > 0 : le doigt monte = on veut descendre plus bas
+    if(dy>0&&atBottom())pull(Math.pow(dy,0.85)*0.55);else if(stretch)release();
+  },{passive:true});
+  const end=()=>{startY=null;armed=false;release();};
+  window.addEventListener('touchend',end,{passive:true});
+  window.addEventListener('touchcancel',end,{passive:true});
+})();
 window.addEventListener('scroll',positionFab,{passive:true});
 window.addEventListener('resize',positionFab);
 if(typeof ResizeObserver!=='undefined')new ResizeObserver(positionFab).observe(document.body); // la hauteur de la page change (blocs ajoutés / supprimés)
