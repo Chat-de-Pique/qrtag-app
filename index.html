@@ -109,8 +109,7 @@
     /* Fin de page élastique : le contenu s'étire un peu puis revient avec un léger rebond */
     html.dash-active,html.dash-active body{overscroll-behavior-y:none;}
     #s-dashboard{--elastic:0px;}
-    #s-dashboard.elastic-on .tab-pane.on,#s-dashboard.elastic-on .app-footer{translate:0 var(--elastic);}
-    #s-dashboard.elastic-anim .tab-pane.on,#s-dashboard.elastic-anim .app-footer{transition:translate .55s cubic-bezier(.2,1.45,.35,1);}
+    #s-dashboard.elastic-on .tab-pane.on,#s-dashboard.elastic-on .app-footer{translate:0 var(--elastic);will-change:translate;}
     .upg-box{margin-top:18px;padding-top:16px;border-top:1px solid var(--border);}
     .upg-lbl{font-size:12px;font-weight:800;color:var(--text2);margin-bottom:8px;text-align:center;}
     .code-item{flex-wrap:wrap;}
@@ -3487,50 +3486,56 @@ function positionFab(){
   fab.classList.toggle('fab-merged',merged);
 }
 /* ── Fin de page « élastique » ──────────────────────────────────────────────────────────────────
-   Quand on est tout en bas et qu'on essaie d'aller plus loin (molette, pavé tactile ou doigt), le contenu s'étire un peu
-   avec une résistance croissante, puis revient avec un léger rebond : on SENT qu'il n'y a plus rien en dessous.
-   Réservé au tableau de bord ; ignoré sur iPhone/iPad (qui ont déjà ce rebond) et quand le doigt part d'une poignée
-   de glisser-déposer, d'un champ ou d'un texte en cours d'édition. */
+   Tout en bas, quand on essaie d'aller plus loin (molette, pavé tactile ou doigt), le contenu s'étire un peu, puis revient en
+   douceur : on SENT qu'il n'y a plus rien en dessous.
+   · Résistance progressive (courbe « rubber band » d'iOS) : plus on tire, plus ça résiste, sans jamais dépasser D px.
+   · Suivi lissé image par image : aucun saut, même avec les crans d'une molette de souris.
+   · Retour par un vrai ressort amorti : mouvement souple, sans rebond brusque.
+   · Respecte le réglage « réduire les animations » du système.
+   Réservé au tableau de bord ; ignoré sur iPhone/iPad (rebond natif) et quand le doigt part d'une poignée de
+   glisser-déposer, d'un champ ou d'un texte en cours d'édition. */
 (function(){
-  const MAX=60; // étirement maximal en px
-  let stretch=0,timer=null,animTimer=null,startY=null,armed=false;
+  const D=44,C=0.55;                              // étirement maximal théorique (px) et raideur de la résistance
+  const rubber=x=>(1-1/((x*C)/D+1))*D;
+  const K=150,DAMP=22;                            // ressort : raideur, amortissement (≈ 0,9 : retour souple, dépassement imperceptible)
+  const WHEEL_GAIN=0.55;                          // un cran de molette (100) tire d'environ 55 px « bruts », soit ≈ 18 px à l'écran
+  let raw=0,pos=0,vel=0,holding=false,raf=null,last=0,timer=null,startY=null,armed=false;
   const dash=()=>$('s-dashboard');
   const live=()=>{const d=dash();return !!d&&d.classList.contains('active');};
   const atBottom=()=>window.innerHeight+window.scrollY>=document.documentElement.scrollHeight-1;
+  const calm=()=>!!(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-  function pull(px){
+  function paint(){
     const d=dash();if(!d)return;
-    clearTimeout(animTimer);
-    stretch=Math.max(0,Math.min(MAX,px));
-    d.style.setProperty('--elastic',(-stretch)+'px');
-    d.classList.remove('elastic-anim');d.classList.add('elastic-on');
+    if(pos===0&&!holding){d.style.setProperty('--elastic','0px');d.classList.remove('elastic-on');}
+    else{d.style.setProperty('--elastic',(-pos).toFixed(2)+'px');d.classList.add('elastic-on');}
   }
-  function release(){
-    const d=dash();if(!d||!stretch)return;
-    stretch=0;
-    d.classList.add('elastic-anim');
-    d.style.setProperty('--elastic','0px');
-    clearTimeout(animTimer);
-    animTimer=setTimeout(()=>{d.classList.remove('elastic-on','elastic-anim');},620);
+  function tick(t){
+    const dt=Math.min(0.032,Math.max(0.001,(t-last)/1000||0.016));last=t;
+    if(holding){pos+=(rubber(raw)-pos)*(1-Math.exp(-dt*16));vel=0;}              // suit la cible en douceur (constante de temps ≈ 60 ms)
+    else{const a=-K*pos-DAMP*vel;vel+=a*dt;pos+=vel*dt;if(Math.abs(pos)<0.12&&Math.abs(vel)<3){pos=0;vel=0;}} // ressort amorti vers 0
+    paint();
+    raf=(holding||pos!==0||vel!==0)?requestAnimationFrame(tick):null;
   }
+  const wake=()=>{if(raf===null){last=performance.now();raf=requestAnimationFrame(tick);}};
+  const pullTo=r=>{raw=Math.max(0,r);holding=true;wake();};
+  const letGo=()=>{holding=false;raw=0;wake();};
   window.addEventListener('wheel',e=>{
-    if(IOS||!live())return;
-    if(e.deltaY>0&&atBottom()){
-      pull(stretch+e.deltaY*0.28*(1-stretch/MAX)); // de plus en plus de résistance
-      clearTimeout(timer);timer=setTimeout(release,150);
-    }else if(stretch){release();}
+    if(IOS||!live()||calm())return;
+    if(e.deltaY>0&&atBottom()){pullTo(raw+e.deltaY*WHEEL_GAIN);clearTimeout(timer);timer=setTimeout(letGo,170);}
+    else if(e.deltaY<0&&raw>0){pullTo(raw+e.deltaY*WHEEL_GAIN);if(raw<=0){clearTimeout(timer);letGo();}}
   },{passive:true});
   window.addEventListener('touchstart',e=>{
     startY=e.touches&&e.touches[0]?e.touches[0].clientY:null;
     const tg=e.target&&e.target.closest?e.target.closest('.block-drag-handle,input,textarea,select,[contenteditable]'):null;
-    armed=!IOS&&live()&&!tg&&atBottom();
+    armed=!IOS&&!calm()&&live()&&!tg&&atBottom();
   },{passive:true});
   window.addEventListener('touchmove',e=>{
     if(!armed||startY===null||!e.touches||!e.touches[0])return;
     const dy=startY-e.touches[0].clientY; // > 0 : le doigt monte = on veut descendre plus bas
-    if(dy>0&&atBottom())pull(Math.pow(dy,0.85)*0.55);else if(stretch)release();
+    if(dy>0&&atBottom())pullTo(dy);else if(holding)letGo();
   },{passive:true});
-  const end=()=>{startY=null;armed=false;release();};
+  const end=()=>{startY=null;armed=false;if(holding)letGo();};
   window.addEventListener('touchend',end,{passive:true});
   window.addEventListener('touchcancel',end,{passive:true});
 })();
